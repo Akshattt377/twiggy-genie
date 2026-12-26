@@ -20,3 +20,12 @@ export async function migrate() {
     name text, veg_type text, jain_friendly boolean, spice_level int, allergens jsonb, price int,
     prep_minutes int, rating float8)`);
 }
+
+export async function migrateShop() {
+  await query(`create table if not exists carts (user_id uuid primary key references users on delete cascade,
+    items jsonb not null default '{}', avoid jsonb not null default '[]')`);
+  await query(`create table if not exists previews (id text primary key, user_id uuid not null references users on delete cascade,
+    snapshot jsonb not null, expires_at timestamptz not null, used boolean not null default false)`);
+  await query(`create table if not exists orders (id text primary key, user_id uuid not null references users on delete cascade,
+    snapshot jsonb not null, cancelled boolean not null default false, created_at timestamptz not null default now())`);
+}

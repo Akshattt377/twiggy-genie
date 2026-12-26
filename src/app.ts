@@ -2,6 +2,7 @@ import express, { type ErrorRequestHandler } from 'express';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { query } from './db.js';
+import * as shop from './shop.js';
 import { Credentials, Profile, createUser, issueToken, login, requireUser } from './auth.js';
 
 export const app = express();
@@ -34,8 +35,25 @@ app.put('/api/profile', requireUser, async (req, res) => {
   res.json({ ok: true });
 });
 
+const Num = z.coerce.number().optional();
+const Query = z.object({ maxPrice: Num, minRating: Num, maxEtaMinutes: Num, minSpice: Num, maxSpice: Num, limit: Num,
+  vegOnly: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
+  avoidAllergens: z.string().transform((v) => v.split(',')).optional() }).passthrough();
+app.get('/api/search', requireUser, async (req, res) => void res.json(await shop.search(res.locals.user, Query.parse(req.query))));
+app.get('/api/restaurants/:id/menu', requireUser, async (req, res) => void res.json(await shop.menu(res.locals.user, String(req.params.id))));
+app.get('/api/cart', requireUser, async (_req, res) => void res.json(await shop.viewCart(res.locals.user)));
+app.post('/api/cart', requireUser, async (req, res) => void res.json(await shop.setCartItem(res.locals.user, req.body)));
+app.post('/api/orders/preview', requireUser, async (_req, res) => void res.json(await shop.previewOrder(res.locals.user)));
+app.post('/api/orders', requireUser, async (req, res) => {
+  const b = z.object({ confirmationId: z.string(), confirmLargeOrder: z.boolean().optional() }).parse(req.body);
+  res.status(201).json(await shop.placeOrder(res.locals.user, b.confirmationId, b.confirmLargeOrder));
+});
+app.get('/api/orders/:id', requireUser, async (req, res) => void res.json(await shop.trackOrder(res.locals.user, String(req.params.id))));
+app.post('/api/orders/:id/cancel', requireUser, async (req, res) => void res.json(await shop.cancelOrder(res.locals.user, String(req.params.id))));
+
 const onError: ErrorRequestHandler = (err, _req, res, _next) => {
   if (err instanceof z.ZodError) return void res.status(400).json({ error: 'invalid_input', issues: err.issues });
+  if (err instanceof shop.ShopError) return void res.status(err.status).json({ error: err.code });
   console.error(err);
   res.status(err.status ?? 500).json({ error: 'request_failed' });
 };
