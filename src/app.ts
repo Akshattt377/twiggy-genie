@@ -1,13 +1,16 @@
+import { fileURLToPath } from 'node:url';
 import express, { type ErrorRequestHandler } from 'express';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { query } from './db.js';
 import { mcpHandler } from './mcp.js';
+import { chatHandler } from './genie.js';
 import * as shop from './shop.js';
 import { Credentials, Profile, createUser, issueToken, login, requireUser } from './auth.js';
 
 export const app = express();
 app.use(express.json({ limit: '100kb' }));
+app.use(express.static(fileURLToPath(new URL('../public', import.meta.url))));
 
 app.post('/api/signup', async (req, res) => {
   const { email, password } = Credentials.parse(req.body);
@@ -52,6 +55,7 @@ app.post('/api/orders', requireUser, async (req, res) => {
 app.get('/api/orders/:id', requireUser, async (req, res) => void res.json(await shop.trackOrder(res.locals.user, String(req.params.id))));
 app.post('/api/orders/:id/cancel', requireUser, async (req, res) => void res.json(await shop.cancelOrder(res.locals.user, String(req.params.id))));
 
+app.post('/api/chat', requireUser, chatHandler);
 app.post('/mcp', requireUser, mcpHandler);
 app.all('/mcp', (_req, res) => void res.status(405).set('Allow', 'POST').end());
 
