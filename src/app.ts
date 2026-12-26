@@ -2,6 +2,7 @@ import express, { type ErrorRequestHandler } from 'express';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { query } from './db.js';
+import { mcpHandler } from './mcp.js';
 import * as shop from './shop.js';
 import { Credentials, Profile, createUser, issueToken, login, requireUser } from './auth.js';
 
@@ -50,6 +51,9 @@ app.post('/api/orders', requireUser, async (req, res) => {
 });
 app.get('/api/orders/:id', requireUser, async (req, res) => void res.json(await shop.trackOrder(res.locals.user, String(req.params.id))));
 app.post('/api/orders/:id/cancel', requireUser, async (req, res) => void res.json(await shop.cancelOrder(res.locals.user, String(req.params.id))));
+
+app.post('/mcp', requireUser, mcpHandler);
+app.all('/mcp', (_req, res) => void res.status(405).set('Allow', 'POST').end());
 
 const onError: ErrorRequestHandler = (err, _req, res, _next) => {
   if (err instanceof z.ZodError) return void res.status(400).json({ error: 'invalid_input', issues: err.issues });
