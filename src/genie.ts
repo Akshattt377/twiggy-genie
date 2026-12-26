@@ -36,15 +36,15 @@ If the named restaurant or dish is not found, say so and suggest alternatives wi
 When the cart is ready, call preview_order, show items and total, mention if over budget, and ask the user to reply "yes".
 You cannot place orders: the app does that when the user says yes.`;
 
-async function llm(messages: any[], tools: any[], onToken: (t: string) => void) {
+async function llm(messages: any[], tools: any[], onToken: (t: string) => void, onUsage: (u: any) => void) {
   const base = process.env.LLM_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai';
   const res = await fetch(`${base}/chat/completions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.GEMINI_API_KEY}` },
-    body: JSON.stringify({ model: process.env.LLM_MODEL || 'gemini-3.1-flash-lite', messages, tools, stream: true }),
+    body: JSON.stringify({ model: process.env.LLM_MODEL || 'gemini-3.1-flash-lite', messages, tools, stream: true, stream_options: { include_usage: true } }),
   });
   if (!res.ok) throw new Error(`LLM ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  let content = '', buffer = '';
+  let content = '', buffer = '', usage: any;
   const calls: any[] = [];
   const decoder = new TextDecoder();
   for await (const chunk of res.body as any) {
@@ -53,7 +53,9 @@ async function llm(messages: any[], tools: any[], onToken: (t: string) => void) 
     buffer = lines.pop()!;
     for (const line of lines) {
       if (!line.startsWith('data:') || line.includes('[DONE]')) continue;
-      const delta = JSON.parse(line.slice(5)).choices?.[0]?.delta ?? {};
+      const json = JSON.parse(line.slice(5));
+      if (json.usage) usage = json.usage;
+      const delta = json.choices?.[0]?.delta ?? {};
       if (delta.content) { content += delta.content; onToken(delta.content); }
       for (const t of delta.tool_calls ?? []) {
         if (t.id && t.id !== calls.at(-1)?.id) calls.push({ ...t, type: 'function', function: { arguments: '', ...t.function } });
@@ -61,6 +63,7 @@ async function llm(messages: any[], tools: any[], onToken: (t: string) => void) 
       }
     }
   }
+  if (usage) onUsage(usage);
   for (const c of calls) delete c.index;
   return { role: 'assistant', content, ...(calls.length ? { tool_calls: calls } : {}) } as any;
 }
@@ -108,7 +111,8 @@ export const chatHandler: RequestHandler = async (req, res) => {
         .map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema } }));
       let finished = false;
       for (let step = 0; step < 8 && !finished; step++) {
-        const reply = await llm([{ role: 'system', content: SYSTEM }, ...s.history], tools, (text) => send({ type: 'token', text }));
+        const reply = await llm([{ role: 'system', content: SYSTEM }, ...s.history], tools, (text) => send({ type: 'token', text }),
+          (u) => send({ type: 'usage', input: u.prompt_tokens ?? 0, output: u.completion_tokens ?? 0 }));
         s.history.push(reply);
         finished = !reply.tool_calls;
         for (const c of reply.tool_calls ?? []) {
