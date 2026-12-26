@@ -4,7 +4,7 @@ import type { RequestHandler } from 'express';
 import { z } from 'zod';
 import { ALLERGENS } from './safety.js';
 
-interface Session { history: any[]; avoid: Set<string>; pending?: { id: string; large: boolean; largeAsked?: boolean }; busy?: boolean }
+interface Session { history: any[]; avoid: Set<string>; limits?: Limits; pending?: { id: string; large: boolean; largeAsked?: boolean }; busy?: boolean }
 const sessions = new Map<string, Session>();
 
 const YES = /^\s*(yes|y|yeah|yep|yes please|confirm|haan|han|haan ji|order it|place it|place (the )?order)[\s.!]*$/i;
@@ -15,6 +15,17 @@ const WORDS: Record<string, string> = { peanut: 'peanuts?|groundnuts?', tree_nut
 export function allergensIn(text: string) {
   return ALLERGENS.filter((a) => new RegExp(
     `\\b(no|without|avoid|allergic to|allergy to)\\s+(any\\s+)?(${WORDS[a]})\\b|\\b(${WORDS[a]})[ -]?(free|allergy|nahi|mat)\\b`, 'i').test(text));
+}
+
+export interface Limits { maxPrice?: number; maxEtaMinutes?: number }
+/** Price and time limits typed by the user, applied to every search even if the model drops them. */
+export function limitsIn(text: string): Limits {
+  const price = text.match(/(?:under|below|within|less than)\s*(?:₹|rs\.?|inr)\s*(\d+)|(?:under|below|less than)\s+(\d{2,5})(?!\s*(?:min|\d))|(\d+)\s*(?:rs|rupees|₹)?\s*(?:ke andar|se kam)/i);
+  const time = text.match(/(\d+)\s*(?:min|mins|minutes)\b/i);
+  return {
+    ...(price ? { maxPrice: Number(price[1] ?? price[2] ?? price[3]) } : {}),
+    ...(time ? { maxEtaMinutes: Number(time[1]) } : {}),
+  };
 }
 
 const SYSTEM = `You are Genie, Twiggy's food ordering assistant. Reply briefly, in the user's language (English or Hinglish).
@@ -75,6 +86,8 @@ export const chatHandler: RequestHandler = async (req, res) => {
     await mcp.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${req.socket.localPort}/mcp`),
       { requestInit: { headers: { authorization: req.headers.authorization! } } }));
     allergensIn(message).forEach((a) => s.avoid.add(a));
+    const limits = limitsIn(message);
+    if (Object.keys(limits).length) s.limits = limits; // a new request replaces the old limits
     s.history.push({ role: 'user', content: message });
     const pending = s.pending;
     s.pending = undefined;
@@ -104,6 +117,7 @@ export const chatHandler: RequestHandler = async (req, res) => {
             const args = JSON.parse(c.function.arguments || '{}');
             if (['search_restaurants', 'add_to_cart'].includes(c.function.name) && s.avoid.size)
               args.avoidAllergens = [...new Set([...(args.avoidAllergens ?? []), ...s.avoid])];
+            if (c.function.name === 'search_restaurants') Object.assign(args, s.limits);
             const out = await call(c.function.name, args);
             text = out.content[0].text;
             if (c.function.name === 'preview_order' && !out.isError)
